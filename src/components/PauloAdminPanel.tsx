@@ -117,8 +117,13 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
           onAdminTokenChange(null);
         }
       })
-      .catch(() => {
-        // Handled on login submit
+      .catch((error) => {
+        if (!active) return;
+        setAuthError(
+          error instanceof Error
+            ? error.message
+            : 'Não foi possível conectar ao servidor administrativo.'
+        );
       });
     return () => {
       active = false;
@@ -159,7 +164,10 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
 
     setAuthBusy(true);
     try {
-      if (authStatus?.mode === 'unclaimed') {
+      const currentStatus = authStatus ?? (await fetchAdminStatus(adminToken));
+      setAuthStatus(currentStatus);
+
+      if (currentStatus.mode === 'unclaimed') {
         const res = await setupAdminPasscode(cleaned);
         onAdminTokenChange(res.token);
       } else {

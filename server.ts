@@ -93,7 +93,19 @@ interface SegaStore {
   projects: StoredProject[];
 }
 
-const PORT = Number(process.env.PORT || 3000);
+function resolveServerPort(): number {
+  const portArgIdx = process.argv.indexOf('--port');
+  if (portArgIdx !== -1 && process.argv[portArgIdx + 1]) {
+    const cliPort = Number(process.argv[portArgIdx + 1]);
+    if (Number.isFinite(cliPort) && cliPort > 0) return cliPort;
+  }
+  if (process.env.NGINX_PORT && process.env.PORT === process.env.NGINX_PORT) {
+    return Number(process.env.DEFAULT_APP_PORT || 3000);
+  }
+  return Number(process.env.PORT || process.env.DEFAULT_APP_PORT || 3000);
+}
+
+const PORT = resolveServerPort();
 const DATA_DIR = path.resolve(process.cwd(), '.sega-data');
 const STORE_PATH = path.resolve(DATA_DIR, 'sega-store.json');
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
@@ -733,6 +745,10 @@ async function startServer() {
     target.updatedAt = new Date().toISOString();
     saveStore(store);
     res.json({ contract: target });
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Rota da API não encontrada.' });
   });
 
   if (process.env.NODE_ENV === 'production') {

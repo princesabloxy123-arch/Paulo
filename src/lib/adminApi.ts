@@ -21,8 +21,14 @@ async function requestJson<T>(
       ...(options.headers || {}),
     },
   });
+  const contentType = res.headers.get('content-type') || '';
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
+    if (res.status === 404 && !contentType.includes('application/json')) {
+      throw new Error(
+        'Servidor da API não encontrado (404). Recarregue a página de desenvolvimento ou republique o aplicativo se estiver usando o link compartilhado.'
+      );
+    }
     const msg =
       typeof data.error === 'string'
         ? data.error

@@ -122,8 +122,15 @@ export const PortalAuthAndIntake: React.FC<PortalAuthAndIntakeProps> = ({
       .then((res) => {
         if (active) setAdminStatus(res);
       })
-      .catch(() => {
-        // Handled on submit
+      .catch((error) => {
+        if (!active) return;
+        setFeedback({
+          type: 'error',
+          text:
+            error instanceof Error
+              ? error.message
+              : 'Não foi possível conectar ao servidor administrativo.',
+        });
       });
     return () => {
       active = false;
@@ -229,7 +236,10 @@ export const PortalAuthAndIntake: React.FC<PortalAuthAndIntakeProps> = ({
 
     setAdminBusy(true);
     try {
-      if (adminStatus?.mode === 'unclaimed') {
+      const currentStatus = adminStatus ?? (await fetchAdminStatus(adminToken));
+      setAdminStatus(currentStatus);
+
+      if (currentStatus.mode === 'unclaimed') {
         const res = await setupAdminPasscode(passcodeInput.trim());
         onAdminTokenChange(res.token);
       } else {
