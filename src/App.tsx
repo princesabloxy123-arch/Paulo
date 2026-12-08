@@ -4,8 +4,6 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, limit, query } from 'firebase/firestore';
 import { BiographySection } from './components/BiographySection';
 import { ContractingDesk } from './components/ContractingDesk';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -17,81 +15,40 @@ import { PortalAuthAndIntake } from './components/PortalAuthAndIntake';
 import { PortfolioShowcase } from './components/PortfolioShowcase';
 import { ActiveWorkspace, TopBar } from './components/TopBar';
 import { SEGA_BASE_PROJECTS, SEGA_CONTACT } from './data/segaCatalog';
-import {
-  auth,
-  db,
-  handleFirestoreError,
-  isAdminEmail,
-  OperationType,
-} from './lib/firebase';
-import { ClientDirectoryRow, ProjectItem } from './types/sega';
+import { fetchServerProjects } from './lib/adminApi';
+import { ProjectItem, RegistrationRecord } from './types/sega';
 
 function SegaPlatform() {
   const [activeWorkspace, setActiveWorkspace] =
     useState<ActiveWorkspace>('showcase');
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
 
   const [projects, setProjects] = useState<ProjectItem[]>(SEGA_BASE_PROJECTS);
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(
     null
   );
+  const [selectedLead, setSelectedLead] = useState<RegistrationRecord | null>(
+    null
+  );
   const [portalInitialTab, setPortalInitialTab] = useState<
     'client' | 'investor' | 'admin'
   >('client');
-  const [clientDirectory, setClientDirectory] = useState<ClientDirectoryRow[]>(
+  const [clientDirectory, setClientDirectory] = useState<RegistrationRecord[]>(
     []
   );
   const [floatingBarOpen, setFloatingBarOpen] = useState(false);
 
-  // Auth Readiness Gate
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      if (!user) {
-        setIsAdmin(false);
-        setAuthReady(true);
-        return;
-      }
-
-      if (isAdminEmail(user)) {
-        setIsAdmin(true);
-        setAuthReady(true);
-        return;
-      }
-
-      try {
-        const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-        setIsAdmin(adminSnap.exists());
-      } catch {
-        setIsAdmin(false);
-      } finally {
-        setAuthReady(true);
-      }
-    });
-    return unsubscribe;
-  }, []);
-
   const refreshProjects = useCallback(async () => {
     try {
-      const snap = await getDocs(query(collection(db, 'projects'), limit(50)));
-      const liveProjects = snap.docs.map((d) => ({
-        ...(d.data() as ProjectItem),
-        isCatalogFallback: false,
-      }));
+      const liveProjects = await fetchServerProjects();
       const liveMap = new Map(liveProjects.map((p) => [p.id, p]));
       const merged: ProjectItem[] = [
         ...liveProjects,
         ...SEGA_BASE_PROJECTS.filter((base) => !liveMap.has(base.id)),
       ];
       setProjects(merged);
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'projects');
-      } catch {
-        // Keep bundled SEGA_BASE_PROJECTS visible if Firestore read is unavailable
-      }
+    } catch {
+      // Keep bundled SEGA_BASE_PROJECTS visible if backend read fails transiently
     }
   }, []);
 
@@ -104,8 +61,12 @@ function SegaPlatform() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function handleSelectForContract(project?: ProjectItem) {
+  function handleSelectForContract(
+    project?: ProjectItem,
+    lead?: RegistrationRecord
+  ) {
     if (project) setSelectedProject(project);
+    if (lead) setSelectedLead(lead);
     handleNavigate('contracting');
   }
 
@@ -123,8 +84,7 @@ function SegaPlatform() {
       <TopBar
         activeWorkspace={activeWorkspace}
         onNavigate={handleNavigate}
-        currentUser={currentUser}
-        isAdmin={isAdmin}
+        isAdminAuthenticated={Boolean(adminToken)}
       />
 
       <FlagsAndMiniaturesBar
@@ -171,9 +131,8 @@ function SegaPlatform() {
 
         {activeWorkspace === 'portal' && (
           <PortalAuthAndIntake
-            currentUser={currentUser}
-            authReady={authReady}
-            isAdmin={isAdmin}
+            adminToken={adminToken}
+            onAdminTokenChange={setAdminToken}
             initialTab={portalInitialTab}
             preselectedProject={selectedProject}
             projects={projects}
@@ -184,10 +143,10 @@ function SegaPlatform() {
 
         {activeWorkspace === 'contracting' && (
           <ContractingDesk
-            currentUser={currentUser}
-            isAdmin={isAdmin}
+            adminToken={adminToken}
             projects={projects}
             selectedProject={selectedProject}
+            selectedLead={selectedLead}
             clientDirectory={clientDirectory}
             onContractSaved={() => {
               // Keep user on ContractingDesk to inspect or print
@@ -197,9 +156,8 @@ function SegaPlatform() {
 
         {activeWorkspace === 'admin' && (
           <PauloAdminPanel
-            currentUser={currentUser}
-            authReady={authReady}
-            isAdmin={isAdmin}
+            adminToken={adminToken}
+            onAdminTokenChange={setAdminToken}
             projects={projects}
             onRefreshProjects={refreshProjects}
             onOpenContractDesk={handleSelectForContract}

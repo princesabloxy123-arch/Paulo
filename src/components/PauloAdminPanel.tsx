@@ -1,84 +1,92 @@
-import React, { useEffect, useState } from 'react';
-import { User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  writeBatch,
-} from 'firebase/firestore';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
   ChevronDown,
-  Database,
   FileCheck2,
-  LogIn,
+  KeyRound,
+  Lock,
+  LogOut,
+  Mail,
+  MessageCircle,
+  Phone,
   Plus,
+  RefreshCw,
   Users,
 } from 'lucide-react';
 import {
   CATEGORY_LABELS,
   CONTRACT_STATUS_LABELS,
-  SEGA_BASE_PROJECTS,
   STAGE_LABELS,
 } from '../data/segaCatalog';
 import {
-  ADMIN_EMAIL,
-  db,
+  createOrSaveAdminProject,
+  fetchAdminOverview,
+  fetchAdminStatus,
   formatBRL,
-  handleFirestoreError,
-  OperationType,
-  sanitizeId,
-  signInWithGoogle,
-  truncateText,
-} from '../lib/firebase';
+  loginAdminPasscode,
+  setupAdminPasscode,
+  updateAdminContractStatus,
+  updateAdminProjectProgress,
+  updateAdminRegistrationStatus,
+} from '../lib/adminApi';
 import {
-  ClientDirectoryRow,
+  AdminStatusResponse,
   ContractRecord,
   ContractStatus,
-  InquiryRecord,
   InquiryStatus,
   ProjectCategory,
   ProjectItem,
   ProjectStage,
-  UserPrivateInfo,
-  UserProfile,
+  RegistrationRecord,
 } from '../types/sega';
 
 interface PauloAdminPanelProps {
-  currentUser: User | null;
-  authReady: boolean;
-  isAdmin: boolean;
+  adminToken: string | null;
+  onAdminTokenChange: (token: string | null) => void;
   projects: ProjectItem[];
   onRefreshProjects: () => Promise<void>;
-  onOpenContractDesk: (project?: ProjectItem) => void;
-  onDirectoryLoaded: (rows: ClientDirectoryRow[]) => void;
+  onOpenContractDesk: (project?: ProjectItem, lead?: RegistrationRecord) => void;
+  onDirectoryLoaded: (rows: RegistrationRecord[]) => void;
+}
+
+const LEAD_STATUS_LABELS: Record<InquiryStatus, string> = {
+  novo: 'Novo',
+  em_analise: 'Em Análise',
+  contatado: 'Contatado',
+  contratado: 'Contratado',
+};
+
+function buildWhatsAppHref(phone: string, fullName: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '#';
+  const normalized = digits.startsWith('55') ? digits : `55${digits}`;
+  const msg = encodeURIComponent(
+    `Olá ${fullName}, aqui é Paulo Sega da SEGA Empreendimentos Imobiliários. Recebemos seu cadastro na plataforma e gostaria de conversar sobre seu projeto.`
+  );
+  return `https://wa.me/${normalized}?text=${msg}`;
 }
 
 export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
-  currentUser,
-  authReady,
-  isAdmin,
+  adminToken,
+  onAdminTokenChange,
   projects,
   onRefreshProjects,
   onOpenContractDesk,
   onDirectoryLoaded,
 }) => {
-  const [adminTab, setAdminTab] = useState<'obras' | 'clientes' | 'contratos'>(
-    'obras'
+  const [adminTab, setAdminTab] = useState<'clientes' | 'obras' | 'contratos'>(
+    'clientes'
   );
-  const [directory, setDirectory] = useState<ClientDirectoryRow[]>([]);
-  const [inquiries, setInquiries] = useState<InquiryRecord[]>([]);
+  const [authStatus, setAuthStatus] = useState<AdminStatusResponse | null>(null);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
   const [contracts, setContracts] = useState<ContractRecord[]>([]);
   const [loading, setLoading] = useState(false);
-  const [leadFilter, setLeadFilter] = useState<'all' | 'cliente' | 'investidor'>(
+  const [leadFilter, setLeadFilter] = useState<'all' | 'client' | 'investor'>(
     'all'
   );
 
@@ -99,136 +107,78 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
   const [actionBusy, setActionBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  async function loadAdminData() {
-    if (!authReady || !currentUser || !isAdmin) return;
+  useEffect(() => {
+    let active = true;
+    fetchAdminStatus(adminToken)
+      .then((res) => {
+        if (!active) return;
+        setAuthStatus(res);
+        if (adminToken && !res.authenticated) {
+          onAdminTokenChange(null);
+        }
+      })
+      .catch(() => {
+        // Handled on login submit
+      });
+    return () => {
+      active = false;
+    };
+  }, [adminToken, onAdminTokenChange]);
+
+  const loadAdminData = useCallback(async () => {
+    if (!adminToken) return;
     setLoading(true);
     try {
-      let usersSnap;
-      try {
-        usersSnap = await getDocs(query(collection(db, 'users'), limit(50)));
-      } catch (error) {
-        handleFirestoreError(error, OperationType.LIST, 'users');
-      }
-
-      const dirRows: ClientDirectoryRow[] = [];
-      if (usersSnap) {
-        for (const uDoc of usersSnap.docs) {
-          const profile = uDoc.data() as UserProfile;
-          let priv: UserPrivateInfo | null = null;
-          try {
-            const pSnap = await getDoc(
-              doc(db, 'users', profile.uid, 'private', 'info')
-            );
-            if (pSnap.exists()) {
-              priv = pSnap.data() as UserPrivateInfo;
-            }
-          } catch (error) {
-            handleFirestoreError(
-              error,
-              OperationType.GET,
-              `users/${profile.uid}/private/info`
-            );
-          }
-          dirRows.push({ profile, privateInfo: priv });
-        }
-      }
-      setDirectory(dirRows);
-      onDirectoryLoaded(dirRows);
-
-      let inqSnap;
-      try {
-        inqSnap = await getDocs(
-          query(
-            collection(db, 'inquiries'),
-            orderBy('createdAt', 'desc'),
-            limit(50)
-          )
-        );
-      } catch (error) {
-        handleFirestoreError(error, OperationType.LIST, 'inquiries');
-      }
-      if (inqSnap) {
-        setInquiries(inqSnap.docs.map((d) => d.data() as InquiryRecord));
-      }
-
-      let ctrSnap;
-      try {
-        ctrSnap = await getDocs(
-          query(
-            collection(db, 'contracts'),
-            orderBy('createdAt', 'desc'),
-            limit(50)
-          )
-        );
-      } catch (error) {
-        handleFirestoreError(error, OperationType.LIST, 'contracts');
-      }
-      if (ctrSnap) {
-        setContracts(ctrSnap.docs.map((d) => d.data() as ContractRecord));
-      }
+      const overview = await fetchAdminOverview(adminToken);
+      setRegistrations(overview.registrations);
+      setContracts(overview.contracts);
+      onDirectoryLoaded(overview.registrations);
+    } catch (error) {
+      setFeedback(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao carregar dados administrativos.'
+      );
     } finally {
       setLoading(false);
     }
-  }
+  }, [adminToken, onDirectoryLoaded]);
 
   useEffect(() => {
     void loadAdminData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, currentUser?.uid, isAdmin]);
+  }, [loadAdminData]);
 
-  async function handlePublishBaseCatalog() {
-    setActionBusy(true);
-    setFeedback(null);
+  async function handlePasscodeSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
+    const cleaned = passcodeInput.trim();
+    if (!cleaned) {
+      setAuthError('Digite a senha administrativa.');
+      return;
+    }
+
+    setAuthBusy(true);
     try {
-      const existingIds = new Set(
-        projects.filter((p) => !p.isCatalogFallback).map((p) => p.id)
-      );
-      const toSeed = SEGA_BASE_PROJECTS.filter((p) => !existingIds.has(p.id));
-      if (toSeed.length === 0) {
-        setFeedback('Todas as obras base já estão sincronizadas no Firestore.');
-        return;
+      if (authStatus?.mode === 'unclaimed') {
+        const res = await setupAdminPasscode(cleaned);
+        onAdminTokenChange(res.token);
+      } else {
+        const res = await loginAdminPasscode(cleaned);
+        onAdminTokenChange(res.token);
       }
-
-      const batch = writeBatch(db);
-      for (const proj of toSeed) {
-        const ref = doc(db, 'projects', proj.id);
-        batch.set(ref, {
-          id: proj.id,
-          title: truncateText(proj.title, 140),
-          category: proj.category,
-          location: truncateText(proj.location, 120),
-          status: proj.status,
-          progressPercent: proj.progressPercent,
-          areaM2: proj.areaM2,
-          estimatedValue: proj.estimatedValue,
-          expectedRoiPercent: proj.expectedRoiPercent ?? 25,
-          durationDays: proj.durationDays,
-          summary: truncateText(proj.summary, 1200),
-          specs: truncateText(proj.specs, 600),
-          imageUrl: proj.imageUrl ?? '',
-          videoUrl: proj.videoUrl ?? '',
-          featured: proj.featured,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      try {
-        await batch.commit();
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, 'projects');
-      }
-      await onRefreshProjects();
-      setFeedback(
-        `${toSeed.length} empreendimentos base sincronizados no banco de dados.`
+      setPasscodeInput('');
+    } catch (error) {
+      setAuthError(
+        error instanceof Error ? error.message : 'Senha incorreta.'
       );
     } finally {
-      setActionBusy(false);
+      setAuthBusy(false);
     }
   }
 
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault();
+    if (!adminToken) return;
     if (newTitle.trim().length < 3 || newSummary.trim().length < 10) {
       setFeedback('Informe título e descrição detalhada da obra.');
       return;
@@ -237,37 +187,30 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
     setActionBusy(true);
     setFeedback(null);
     try {
-      const id = sanitizeId(`sega-${newCategory}-${Date.now()}`);
-      const ref = doc(db, 'projects', id);
-      try {
-        await setDoc(ref, {
-          id,
-          title: truncateText(newTitle, 140),
-          category: newCategory,
-          location: truncateText(newLocation, 120),
-          status: 'planejamento',
-          progressPercent: 10,
-          areaM2: Number(newAreaM2),
-          estimatedValue: Number(newValue),
-          expectedRoiPercent: Number(newRoi),
-          durationDays: Number(newDays),
-          summary: truncateText(newSummary, 1200),
-          specs: truncateText(newSpecs, 600),
-          imageUrl: '',
-          videoUrl: '',
-          featured: true,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, `projects/${id}`);
-      }
+      await createOrSaveAdminProject(adminToken, {
+        title: newTitle,
+        category: newCategory,
+        location: newLocation,
+        areaM2: Number(newAreaM2),
+        estimatedValue: Number(newValue),
+        expectedRoiPercent: Number(newRoi),
+        durationDays: Number(newDays),
+        summary: newSummary,
+        specs: newSpecs,
+        status: 'planejamento',
+        progressPercent: 10,
+        featured: true,
+      });
 
       setNewTitle('');
       setNewSummary('');
       setShowNewProject(false);
       await onRefreshProjects();
       setFeedback('Novo empreendimento cadastrado no portfólio SEGA.');
+    } catch (error) {
+      setFeedback(
+        error instanceof Error ? error.message : 'Erro ao salvar empreendimento.'
+      );
     } finally {
       setActionBusy(false);
     }
@@ -278,82 +221,47 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
     nextStage: ProjectStage,
     nextProgress: number
   ) {
+    if (!adminToken) return;
     setActionBusy(true);
     setFeedback(null);
     try {
-      const ref = doc(db, 'projects', project.id);
-      if (project.isCatalogFallback) {
-        try {
-          await setDoc(ref, {
-            id: project.id,
-            title: truncateText(project.title, 140),
-            category: project.category,
-            location: truncateText(project.location, 120),
-            status: nextStage,
-            progressPercent: nextProgress,
-            areaM2: project.areaM2,
-            estimatedValue: project.estimatedValue,
-            expectedRoiPercent: project.expectedRoiPercent ?? 25,
-            durationDays: project.durationDays,
-            summary: truncateText(project.summary, 1200),
-            specs: truncateText(project.specs, 600),
-            imageUrl: project.imageUrl ?? '',
-            videoUrl: project.videoUrl ?? '',
-            featured: project.featured,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(
-            error,
-            OperationType.CREATE,
-            `projects/${project.id}`
-          );
-        }
-      } else {
-        try {
-          await updateDoc(ref, {
-            status: nextStage,
-            progressPercent: nextProgress,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(
-            error,
-            OperationType.UPDATE,
-            `projects/${project.id}`
-          );
-        }
-      }
-
+      await updateAdminProjectProgress(
+        adminToken,
+        project,
+        nextStage,
+        nextProgress
+      );
       await onRefreshProjects();
-      setFeedback(`Andamento da obra "${project.title}" atualizado para ${nextProgress}%.`);
+      setFeedback(
+        `Andamento da obra "${project.title}" atualizado para ${nextProgress}%.`
+      );
+    } catch (error) {
+      setFeedback(
+        error instanceof Error ? error.message : 'Erro ao atualizar obra.'
+      );
     } finally {
       setActionBusy(false);
     }
   }
 
-  async function handleUpdateInquiryStatus(
-    inquiry: InquiryRecord,
+  async function handleUpdateRegistrationStatus(
+    reg: RegistrationRecord,
     nextStatus: InquiryStatus
   ) {
+    if (!adminToken) return;
     setActionBusy(true);
     try {
-      const ref = doc(db, 'inquiries', inquiry.id);
-      try {
-        await updateDoc(ref, {
-          status: nextStatus,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (error) {
-        handleFirestoreError(
-          error,
-          OperationType.UPDATE,
-          `inquiries/${inquiry.id}`
-        );
-      }
-      setInquiries((prev) =>
-        prev.map((i) => (i.id === inquiry.id ? { ...i, status: nextStatus } : i))
+      const updated = await updateAdminRegistrationStatus(
+        adminToken,
+        reg.id,
+        nextStatus
+      );
+      setRegistrations((prev) =>
+        prev.map((item) => (item.id === reg.id ? updated : item))
+      );
+    } catch (error) {
+      setFeedback(
+        error instanceof Error ? error.message : 'Erro ao atualizar status.'
       );
     } finally {
       setActionBusy(false);
@@ -364,57 +272,91 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
     contract: ContractRecord,
     nextStatus: ContractStatus
   ) {
+    if (!adminToken) return;
     setActionBusy(true);
     setFeedback(null);
     try {
-      const ref = doc(db, 'contracts', contract.id);
-      try {
-        await updateDoc(ref, {
-          status: nextStatus,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (error) {
-        handleFirestoreError(
-          error,
-          OperationType.UPDATE,
-          `contracts/${contract.id}`
-        );
-      }
+      const updated = await updateAdminContractStatus(
+        adminToken,
+        contract.id,
+        nextStatus
+      );
       setContracts((prev) =>
-        prev.map((c) => (c.id === contract.id ? { ...c, status: nextStatus } : c))
+        prev.map((c) => (c.id === contract.id ? updated : c))
       );
       setFeedback(
         `Status do contrato "${contract.projectTitle}" atualizado para ${CONTRACT_STATUS_LABELS[nextStatus]}.`
+      );
+    } catch (error) {
+      setFeedback(
+        error instanceof Error ? error.message : 'Erro ao atualizar contrato.'
       );
     } finally {
       setActionBusy(false);
     }
   }
 
-  if (!currentUser || !isAdmin) {
+  if (!adminToken) {
     return (
-      <section className="max-w-2xl mx-auto px-4 sm:px-6 py-14">
-        <div className="bg-white border border-[#E2DFD7] rounded-lg p-8 space-y-5">
+      <section className="max-w-xl mx-auto px-4 sm:px-6 py-14">
+        <div className="bg-white border-[3px] border-[#6E7573] rounded-xl p-8 space-y-5 shadow-sm">
           <p className="text-xs font-medium text-[#8C6D46]">
-            Área Restrita da Diretoria
+            Área Restrita da Diretoria · Sem Login por E-mail
           </p>
           <h1 className="font-display text-3xl font-semibold text-[#181E1C]">
             Painel Administrativo — Paulo Sega
           </h1>
           <p className="text-sm text-[#4A5350] leading-relaxed">
-            Faça login com a conta Google autorizada da administração (
-            <span className="font-mono">{ADMIN_EMAIL}</span>) para gerenciar
-            empreendimentos, visualizar os cadastros de clientes e investidores
-            e realizar o fechamento contratual das obras.
+            {authStatus?.mode === 'unclaimed'
+              ? 'Primeiro acesso detectado: defina abaixo a senha do administrador (mínimo 6 caracteres) para ativar o painel com armazenamento criptografado no servidor.'
+              : 'Digite apenas a senha do administrador para visualizar todos os clientes e investidores cadastrados, seus telefones e e-mails, e gerenciar obras e contratos.'}
           </p>
-          <button
-            type="button"
-            onClick={() => void signInWithGoogle()}
-            className="inline-flex items-center gap-2 px-5 py-3 bg-[#3E4D48] text-white text-sm font-medium rounded-md hover:bg-[#2E3A36] cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" />
-            Entrar como Administrador (Paulo)
-          </button>
+
+          {authError && (
+            <div className="p-3 bg-[#FDF2F2] border border-[#E8C5C5] text-[#7D2424] text-xs rounded-md">
+              {authError}
+            </div>
+          )}
+
+          <form onSubmit={handlePasscodeSubmit} className="space-y-4">
+            <div>
+              <label
+                htmlFor="admin-passcode-input"
+                className="block text-xs font-medium text-[#4A5350] mb-1.5"
+              >
+                {authStatus?.mode === 'unclaimed'
+                  ? 'Definir Senha Inicial do Administrador'
+                  : 'Senha do Administrador'}
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-[#6B7571] absolute left-3.5 top-3" />
+                <input
+                  id="admin-passcode-input"
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder="Digite a senha do administrador"
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-[#D4CFC4] rounded-md focus:outline-none focus:border-[#3E4D48]"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={authBusy}
+              className="inline-flex items-center gap-2 px-5 py-3 bg-[#3E4D48] text-white text-sm font-medium rounded-md hover:bg-[#2E3A36] disabled:opacity-60 cursor-pointer"
+            >
+              <Lock className="w-4 h-4" />
+              {authBusy
+                ? 'Validando...'
+                : authStatus?.mode === 'unclaimed'
+                  ? 'Ativar Senha e Abrir Painel'
+                  : 'Entrar no Painel Paulo'}
+            </button>
+          </form>
         </div>
       </section>
     );
@@ -425,17 +367,17 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
     (c) => c.status === 'obra_fechada' || c.status === 'encerrado'
   ).length;
 
-  const filteredInquiries =
+  const filteredRegistrations =
     leadFilter === 'all'
-      ? inquiries
-      : inquiries.filter((inq) => inq.leadType === leadFilter);
+      ? registrations
+      : registrations.filter((reg) => reg.accountType === leadFilter);
 
   return (
     <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-10 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E2DFD7] pb-6">
         <div>
           <p className="text-xs font-medium text-[#5A6662] mb-2">
-            Gestão Executiva SEGA · {currentUser.email}
+            Gestão Executiva SEGA · Acesso Direto da Diretoria
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#181E1C]">
             Painel Administrativo Paulo
@@ -445,12 +387,12 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
-            disabled={actionBusy}
-            onClick={() => void handlePublishBaseCatalog()}
-            className="inline-flex items-center gap-2 px-4 py-2 border border-[#D4CFC4] bg-white text-xs font-medium text-[#181E1C] rounded-md hover:bg-[#EFECE6] cursor-pointer"
+            disabled={loading}
+            onClick={() => void loadAdminData()}
+            className="inline-flex items-center gap-2 px-3.5 py-2 border border-[#D4CFC4] bg-white text-xs font-medium text-[#181E1C] rounded-md hover:bg-[#EFECE6] cursor-pointer"
           >
-            <Database className="w-3.5 h-3.5" />
-            Sincronizar Obras Base
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Atualizar Cadastros
           </button>
           <button
             type="button"
@@ -460,11 +402,25 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
             <FileCheck2 className="w-3.5 h-3.5" />
             Abrir Mesa Contratante
           </button>
+          <button
+            type="button"
+            onClick={() => onAdminTokenChange(null)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#D4CFC4] bg-white text-xs font-medium text-[#4A5350] rounded-md hover:text-[#181E1C] cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sair
+          </button>
         </div>
       </div>
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-[#E2DFD7] rounded-lg p-5">
+          <p className="text-xs text-[#5A6662] mb-1">Cadastros Recebidos</p>
+          <p className="font-mono text-2xl font-semibold text-[#181E1C] tabular-nums">
+            {registrations.length} pessoas
+          </p>
+        </div>
         <div className="bg-white border border-[#E2DFD7] rounded-lg p-5">
           <p className="text-xs text-[#5A6662] mb-1">VGV Sob Gestão</p>
           <p className="font-mono text-2xl font-semibold text-[#181E1C] tabular-nums">
@@ -475,14 +431,6 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
           <p className="text-xs text-[#5A6662] mb-1">Obras no Portfólio</p>
           <p className="font-mono text-2xl font-semibold text-[#181E1C] tabular-nums">
             {projects.length}
-          </p>
-        </div>
-        <div className="bg-white border border-[#E2DFD7] rounded-lg p-5">
-          <p className="text-xs text-[#5A6662] mb-1">
-            Clientes &amp; Investidores
-          </p>
-          <p className="font-mono text-2xl font-semibold text-[#181E1C] tabular-nums">
-            {directory.length} cadastros · {inquiries.length} fichas
           </p>
         </div>
         <div className="bg-white border border-[#E2DFD7] rounded-lg p-5">
@@ -507,6 +455,20 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
         <button
           type="button"
           role="tab"
+          aria-selected={adminTab === 'clientes'}
+          onClick={() => setAdminTab('clientes')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border-[3px] transition-colors cursor-pointer ${
+            adminTab === 'clientes'
+              ? 'bg-white text-[#181E1C] font-semibold border-[#3E4D48]'
+              : 'bg-[#FAF9F6] text-[#5A6662] border-[#6E7573] hover:text-[#181E1C]'
+          }`}
+        >
+          <span>Clientes &amp; Investidores ({registrations.length})</span>
+          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={adminTab === 'obras'}
           onClick={() => setAdminTab('obras')}
           className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border-[3px] transition-colors cursor-pointer ${
@@ -521,20 +483,6 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
         <button
           type="button"
           role="tab"
-          aria-selected={adminTab === 'clientes'}
-          onClick={() => setAdminTab('clientes')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border-[3px] transition-colors cursor-pointer ${
-            adminTab === 'clientes'
-              ? 'bg-white text-[#181E1C] font-semibold border-[#3E4D48]'
-              : 'bg-[#FAF9F6] text-[#5A6662] border-[#6E7573] hover:text-[#181E1C]'
-          }`}
-        >
-          <span>Clientes &amp; Investidores Captados</span>
-          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-        </button>
-        <button
-          type="button"
-          role="tab"
           aria-selected={adminTab === 'contratos'}
           onClick={() => setAdminTab('contratos')}
           className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border-[3px] transition-colors cursor-pointer ${
@@ -543,12 +491,159 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
               : 'bg-[#FAF9F6] text-[#5A6662] border-[#6E7573] hover:text-[#181E1C]'
           }`}
         >
-          <span>Contratos &amp; Fechamento de Obra</span>
+          <span>Contratos &amp; Fechamento ({contracts.length})</span>
           <ChevronDown className="w-3.5 h-3.5 shrink-0" />
         </button>
       </div>
 
-      {/* TAB 1: OBRAS */}
+      {/* TAB 1: CLIENTES & INVESTIDORES CAPTADOS (WITH CONTACTS & EMAIL + DIRECT CONTACT ACTIONS) */}
+      {adminTab === 'clientes' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <h2 className="font-display text-2xl font-semibold text-[#181E1C] flex items-center gap-2">
+              <Users className="w-5 h-5 text-[#3E4D48]" />
+              Cadastros Recebidos para Contato ({filteredRegistrations.length})
+            </h2>
+            <div className="flex items-center gap-1.5 p-1.5 bg-[#EFECE6] rounded-md border-[3px] border-[#6E7573] text-xs">
+              {(['all', 'client', 'investor'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setLeadFilter(f)}
+                  className={`inline-flex items-center gap-1 px-3 py-1 rounded border-[3px] cursor-pointer ${
+                    leadFilter === f
+                      ? 'bg-white text-[#181E1C] font-semibold border-[#3E4D48]'
+                      : 'bg-[#FAF9F6] text-[#5A6662] border-[#6E7573]'
+                  }`}
+                >
+                  <span>
+                    {f === 'all'
+                      ? 'Todos'
+                      : f === 'client'
+                        ? 'Clientes'
+                        : 'Investidores'}
+                  </span>
+                  <ChevronDown className="w-3 h-3 shrink-0" />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="h-28 bg-[#EFECE6] rounded-lg animate-pulse" />
+          ) : filteredRegistrations.length === 0 ? (
+            <div className="bg-white border border-[#E2DFD7] rounded-lg p-6 text-sm text-[#5A6662]">
+              Nenhum cadastro recebido nesta categoria ainda. Toda pessoa que preencher o formulário de Cliente ou Investidor aparecerá aqui com telefone e e-mail para contato.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {filteredRegistrations.map((reg) => {
+                const selectedProj = projects.find((p) => p.id === reg.projectId);
+                return (
+                  <div
+                    key={reg.id}
+                    className="bg-white border-[2px] border-[#D4CFC4] rounded-xl p-5 space-y-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs text-[#8C6D46] font-semibold uppercase tracking-wide">
+                          {reg.accountType === 'investor'
+                            ? 'Investidor'
+                            : 'Cliente'}{' '}
+                          · {CATEGORY_LABELS[reg.categoryInterest]}
+                        </p>
+                        <h3 className="text-lg font-semibold text-[#181E1C]">
+                          {reg.fullName}
+                        </h3>
+                        <p className="text-xs text-[#6B7571]">
+                          {reg.city} / {reg.uf} · CPF/CNPJ:{' '}
+                          <span className="font-mono">{reg.documentNumber}</span>
+                        </p>
+                      </div>
+
+                      <select
+                        value={reg.status}
+                        disabled={actionBusy}
+                        onChange={(e) =>
+                          void handleUpdateRegistrationStatus(
+                            reg,
+                            e.target.value as InquiryStatus
+                          )
+                        }
+                        className="px-2.5 py-1 text-xs font-medium border border-[#D4CFC4] rounded bg-[#FAF9F6]"
+                      >
+                        {Object.entries(LEAD_STATUS_LABELS).map(([k, label]) => (
+                          <option key={k} value={k}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Prominent Contact Box */}
+                    <div className="bg-[#FAF9F6] border border-[#E2DFD7] rounded-lg p-3.5 space-y-1.5 text-xs">
+                      <p className="flex items-center gap-2 text-[#181E1C] font-mono font-semibold">
+                        <Phone className="w-3.5 h-3.5 text-[#3E4D48] shrink-0" />
+                        <span>{reg.phone}</span>
+                      </p>
+                      <p className="flex items-center gap-2 text-[#181E1C] break-all">
+                        <Mail className="w-3.5 h-3.5 text-[#3E4D48] shrink-0" />
+                        <span>{reg.email}</span>
+                      </p>
+                      {reg.companyName && (
+                        <p className="text-[#4A5350]">
+                          Empresa: <strong>{reg.companyName}</strong>
+                        </p>
+                      )}
+                      {reg.capitalRange && (
+                        <p className="text-[#3E4D48] font-medium">
+                          Aporte Pretendido: {reg.capitalRange}
+                        </p>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-[#4A5350] leading-relaxed">
+                      {reg.projectGoal}
+                    </p>
+
+                    {/* Direct Contact & Contract Actions for Paulo */}
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E2DFD7]">
+                      <a
+                        href={buildWhatsAppHref(reg.phone, reg.fullName)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#1F7A3E] text-white text-xs font-semibold rounded-md hover:bg-[#186030] transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Chamar no WhatsApp
+                      </a>
+                      <a
+                        href={`mailto:${encodeURIComponent(reg.email)}?subject=${encodeURIComponent(
+                          'Atendimento SEGA Empreendimentos — Paulo Sega'
+                        )}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#D4CFC4] bg-white text-[#181E1C] text-xs font-medium rounded-md hover:bg-[#EFECE6] transition-colors"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        Enviar E-mail
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => onOpenContractDesk(selectedProj, reg)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#3E4D48] text-white text-xs font-medium rounded-md hover:bg-[#2E3A36] cursor-pointer ml-auto"
+                      >
+                        <FileCheck2 className="w-3.5 h-3.5" />
+                        Gerar Contrato
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: OBRAS */}
       {adminTab === 'obras' && (
         <div className="space-y-6">
           <div className="flex items-center justify-between">
@@ -795,169 +890,6 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 2: CLIENTES & INVESTIDORES */}
-      {adminTab === 'clientes' && (
-        <div className="space-y-8">
-          <div className="space-y-4">
-            <h2 className="font-display text-2xl font-semibold text-[#181E1C] flex items-center gap-2">
-              <Users className="w-5 h-5 text-[#3E4D48]" />
-              Diretório de Usuários Cadastrados ({directory.length})
-            </h2>
-
-            {loading ? (
-              <div className="h-24 bg-[#EFECE6] rounded-lg animate-pulse" />
-            ) : directory.length === 0 ? (
-              <div className="bg-white border border-[#E2DFD7] rounded-lg p-6 text-sm text-[#5A6662]">
-                Nenhum cliente ou investidor concluiu o cadastro ainda.
-              </div>
-            ) : (
-              <div className="bg-white border border-[#E2DFD7] rounded-lg overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-[#E2DFD7] bg-[#FAF9F6] text-[#5A6662]">
-                      <th className="py-3 px-4 font-semibold">Nome</th>
-                      <th className="py-3 px-4 font-semibold">Perfil</th>
-                      <th className="py-3 px-4 font-semibold">CPF / CNPJ</th>
-                      <th className="py-3 px-4 font-semibold">Telefone / Email</th>
-                      <th className="py-3 px-4 font-semibold">Cidade / Interesse</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2DFD7]">
-                    {directory.map((row) => (
-                      <tr key={row.profile.uid} className="hover:bg-[#FAF9F6]">
-                        <td className="py-3 px-4 font-semibold text-[#181E1C]">
-                          {row.profile.displayName}
-                        </td>
-                        <td className="py-3 px-4">
-                          {row.profile.accountType === 'investor'
-                            ? 'Investidor'
-                            : 'Cliente'}
-                        </td>
-                        <td className="py-3 px-4 font-mono tabular-nums">
-                          {row.privateInfo?.documentNumber ?? '—'}
-                        </td>
-                        <td className="py-3 px-4">
-                          <p className="font-mono">
-                            {row.privateInfo?.phone ?? '—'}
-                          </p>
-                          <p className="text-[#6B7571]">
-                            {row.privateInfo?.email ?? '—'}
-                          </p>
-                        </td>
-                        <td className="py-3 px-4">
-                          <p>
-                            {row.profile.city}/{row.profile.uf}
-                          </p>
-                          <p className="text-[#6B7571]">
-                            {CATEGORY_LABELS[row.profile.interestCategory]}
-                            {row.privateInfo?.capitalRange
-                              ? ` · ${row.privateInfo.capitalRange}`
-                              : ''}
-                          </p>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <h2 className="font-display text-2xl font-semibold text-[#181E1C]">
-                Fichas de Captação &amp; Solicitações ({filteredInquiries.length})
-              </h2>
-              <div className="flex items-center gap-1.5 p-1.5 bg-[#EFECE6] rounded-md border-[3px] border-[#6E7573] text-xs">
-                {(['all', 'cliente', 'investidor'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setLeadFilter(f)}
-                    className={`inline-flex items-center gap-1 px-3 py-1 rounded border-[3px] cursor-pointer ${
-                      leadFilter === f
-                        ? 'bg-white text-[#181E1C] font-semibold border-[#3E4D48]'
-                        : 'bg-[#FAF9F6] text-[#5A6662] border-[#6E7573]'
-                    }`}
-                  >
-                    <span>
-                      {f === 'all'
-                        ? 'Todos'
-                        : f === 'cliente'
-                          ? 'Clientes'
-                          : 'Investidores'}
-                    </span>
-                    <ChevronDown className="w-3 h-3 shrink-0" />
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {filteredInquiries.length === 0 ? (
-              <div className="bg-white border border-[#E2DFD7] rounded-lg p-6 text-sm text-[#5A6662]">
-                Nenhuma ficha de captação recebida nesta categoria ainda.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {filteredInquiries.map((inq) => (
-                  <div
-                    key={inq.id}
-                    className="bg-white border border-[#E2DFD7] rounded-lg p-5 space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs text-[#8C6D46] font-medium">
-                          {inq.leadType === 'investidor'
-                            ? 'Investidor'
-                            : 'Cliente'}{' '}
-                          · {CATEGORY_LABELS[inq.categoryInterest]}
-                        </p>
-                        <h3 className="text-base font-semibold text-[#181E1C]">
-                          {inq.fullName}
-                        </h3>
-                      </div>
-                      <select
-                        value={inq.status}
-                        disabled={actionBusy}
-                        onChange={(e) =>
-                          void handleUpdateInquiryStatus(
-                            inq,
-                            e.target.value as InquiryStatus
-                          )
-                        }
-                        className="px-2 py-1 text-xs border border-[#D4CFC4] rounded bg-white"
-                      >
-                        <option value="novo">Novo</option>
-                        <option value="em_analise">Em Análise</option>
-                        <option value="contratado">Contratado</option>
-                      </select>
-                    </div>
-
-                    <div className="text-xs text-[#4A5350] space-y-1">
-                      <p className="font-mono">
-                        {inq.phone} · {inq.email}
-                      </p>
-                      <p className="font-mono">
-                        CPF/CNPJ: {inq.documentNumber} · {inq.city}
-                      </p>
-                      {inq.capitalTicket && (
-                        <p className="font-medium text-[#3E4D48]">
-                          Aporte Pretendido: {inq.capitalTicket}
-                        </p>
-                      )}
-                    </div>
-
-                    <p className="text-xs text-[#4A5350] bg-[#FAF9F6] border border-[#E2DFD7] rounded p-3 leading-relaxed">
-                      {inq.message}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* TAB 3: CONTRATOS */}
       {adminTab === 'contratos' && (
         <div className="space-y-4">
@@ -1015,6 +947,13 @@ export const PauloAdminPanel: React.FC<PauloAdminPanelProps> = ({
                         <p className="font-mono text-[#6B7571]">
                           {c.clientDocument}
                         </p>
+                        {(c.clientPhone || c.clientEmail) && (
+                          <p className="text-[11px] text-[#4A5350] mt-0.5">
+                            {[c.clientPhone, c.clientEmail]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-[#181E1C]">
                         {formatBRL(c.totalValue)}

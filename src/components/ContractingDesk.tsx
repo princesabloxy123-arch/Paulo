@@ -1,11 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { User } from 'firebase/auth';
-import {
-  doc,
-  getDoc,
-  serverTimestamp,
-  setDoc,
-} from 'firebase/firestore';
 import {
   CheckSquare,
   FileCheck2,
@@ -19,50 +12,50 @@ import {
   SEGA_LEGAL_CLAUSES,
 } from '../data/segaCatalog';
 import {
-  db,
   formatBRL,
-  handleFirestoreError,
-  OperationType,
-  sanitizeId,
-  signInWithGoogle,
+  submitContractToDesk,
   truncateText,
-} from '../lib/firebase';
+} from '../lib/adminApi';
 import {
-  ClientDirectoryRow,
   ContractStatus,
   ProjectItem,
+  RegistrationRecord,
 } from '../types/sega';
 
 interface ContractingDeskProps {
-  currentUser: User | null;
-  isAdmin: boolean;
+  adminToken: string | null;
   projects: ProjectItem[];
   selectedProject: ProjectItem | null;
-  clientDirectory?: ClientDirectoryRow[];
+  selectedLead?: RegistrationRecord | null;
+  clientDirectory?: RegistrationRecord[];
   onContractSaved: () => void;
 }
 
 export const ContractingDesk: React.FC<ContractingDeskProps> = ({
-  currentUser,
-  isAdmin,
+  adminToken,
   projects,
   selectedProject,
+  selectedLead = null,
   clientDirectory = [],
   onContractSaved,
 }) => {
+  const isAdmin = Boolean(adminToken);
+
   const [projectId, setProjectId] = useState(
     selectedProject?.id ?? projects[0]?.id ?? ''
   );
   const currentProject =
     projects.find((p) => p.id === projectId) ?? projects[0] ?? null;
 
-  const [selectedClientUid, setSelectedClientUid] = useState(
-    currentUser?.uid ?? ''
-  );
+  const [selectedLeadId, setSelectedLeadId] = useState(selectedLead?.id ?? '');
   const [clientName, setClientName] = useState(
-    currentUser?.displayName ?? 'Empreendedor / Contratante'
+    selectedLead?.fullName ?? 'Empreendedor / Contratante'
   );
-  const [clientDocument, setClientDocument] = useState('000.000.000-00');
+  const [clientDocument, setClientDocument] = useState(
+    selectedLead?.documentNumber ?? '000.000.000-00'
+  );
+  const [clientPhone, setClientPhone] = useState(selectedLead?.phone ?? '');
+  const [clientEmail, setClientEmail] = useState(selectedLead?.email ?? '');
   const [totalValue, setTotalValue] = useState<number>(
     currentProject?.estimatedValue ?? 540000
   );
@@ -95,11 +88,14 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
   }, [selectedProject]);
 
   useEffect(() => {
-    if (currentUser && !isAdmin) {
-      setSelectedClientUid(currentUser.uid);
-      if (currentUser.displayName) setClientName(currentUser.displayName);
+    if (selectedLead) {
+      setSelectedLeadId(selectedLead.id);
+      setClientName(selectedLead.fullName);
+      setClientDocument(selectedLead.documentNumber);
+      setClientPhone(selectedLead.phone);
+      setClientEmail(selectedLead.email);
     }
-  }, [currentUser, isAdmin]);
+  }, [selectedLead]);
 
   function handleProjectChange(newId: string) {
     setProjectId(newId);
@@ -114,21 +110,21 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
     }
   }
 
-  function handleSelectClientFromDirectory(uid: string) {
-    setSelectedClientUid(uid);
-    const match = clientDirectory.find((row) => row.profile.uid === uid);
+  function handleSelectLeadFromDirectory(leadId: string) {
+    setSelectedLeadId(leadId);
+    const match = clientDirectory.find((row) => row.id === leadId);
     if (match) {
-      setClientName(match.profile.displayName);
-      if (match.privateInfo?.documentNumber) {
-        setClientDocument(match.privateInfo.documentNumber);
-      }
+      setClientName(match.fullName);
+      setClientDocument(match.documentNumber);
+      setClientPhone(match.phone);
+      setClientEmail(match.email);
     }
   }
 
   function toggleClause(clauseId: string) {
     setSelectedClauseIds((prev) => {
       if (prev.includes(clauseId)) {
-        if (prev.length === 1) return prev; // Keep at least 1 clause per security blueprint
+        if (prev.length === 1) return prev;
         return prev.filter((id) => id !== clauseId);
       }
       if (prev.length >= 15) return prev;
@@ -140,54 +136,9 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
     selectedClauseIds.includes(c.id)
   );
 
-  async function ensureProjectInFirestore(project: ProjectItem): Promise<boolean> {
-    const projRef = doc(db, 'projects', project.id);
-    const snap = await getDoc(projRef);
-    if (snap.exists()) return true;
-
-    if (!isAdmin) return false;
-
-    try {
-      await setDoc(projRef, {
-        id: project.id,
-        title: truncateText(project.title, 140),
-        category: project.category,
-        location: truncateText(project.location, 120),
-        status: project.status,
-        progressPercent: project.progressPercent,
-        areaM2: project.areaM2,
-        estimatedValue: project.estimatedValue,
-        expectedRoiPercent: project.expectedRoiPercent ?? 25,
-        durationDays: project.durationDays,
-        summary: truncateText(project.summary, 1200),
-        specs: truncateText(project.specs, 600),
-        imageUrl: project.imageUrl ?? '',
-        videoUrl: project.videoUrl ?? '',
-        featured: project.featured,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      return true;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `projects/${project.id}`);
-    }
-  }
-
   async function handleSaveContract() {
     setFeedback(null);
     if (!currentProject) return;
-
-    if (!currentUser) {
-      try {
-        await signInWithGoogle();
-      } catch {
-        setFeedback({
-          type: 'error',
-          text: 'Autentique-se com Google para salvar ou formalizar o contrato.',
-        });
-      }
-      return;
-    }
 
     const cleanClientName = truncateText(clientName, 140);
     const cleanClientDoc = truncateText(clientDocument, 24);
@@ -201,100 +152,51 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
       return;
     }
 
+    if (Number(totalValue) <= 0 || Number(executionDays) < 1) {
+      setFeedback({
+        type: 'error',
+        text: 'Valor global e prazo de execução devem ser maiores que zero.',
+      });
+      return;
+    }
+
     setSaving(true);
     try {
-      const projectInDb = await ensureProjectInFirestore(currentProject);
+      const saved = await submitContractToDesk(
+        {
+          projectId: currentProject.id,
+          projectTitle: currentProject.title,
+          category: currentProject.category,
+          clientUid: selectedLeadId || 'direto',
+          clientName: cleanClientName,
+          clientDocument: cleanClientDoc,
+          clientPhone: truncateText(clientPhone, 30) || undefined,
+          clientEmail: truncateText(clientEmail, 160) || undefined,
+          totalValue: Number(totalValue),
+          paymentTerms: cleanPayment,
+          executionDays: Number(executionDays),
+          status: isAdmin ? adminTargetStatus : 'aguardando_cliente',
+          clauseIds: selectedClauseIds.slice(0, 15),
+          customClausesText: truncateText(customClausesText, 6000),
+        },
+        adminToken
+      );
 
-      if (projectInDb) {
-        const contractId = sanitizeId(
-          `ctr-${currentProject.id.slice(0, 20)}-${Date.now()}`
-        );
-        const targetUid = sanitizeId(
-          isAdmin && selectedClientUid ? selectedClientUid : currentUser.uid
-        );
-        const targetStatus: ContractStatus = isAdmin
-          ? adminTargetStatus
-          : 'aguardando_cliente';
-
-        const contractRef = doc(db, 'contracts', contractId);
-        try {
-          await setDoc(contractRef, {
-            id: contractId,
-            projectId: currentProject.id,
-            projectTitle: truncateText(currentProject.title, 140),
-            category: currentProject.category,
-            clientUid: targetUid,
-            clientName: cleanClientName,
-            clientDocument: cleanClientDoc,
-            totalValue: Number(totalValue),
-            paymentTerms: cleanPayment,
-            executionDays: Number(executionDays),
-            status: targetStatus,
-            clauseIds: selectedClauseIds.slice(0, 15),
-            customClausesText: truncateText(customClausesText, 6000),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(
-            error,
-            OperationType.CREATE,
-            `contracts/${contractId}`
-          );
-        }
-
-        setFeedback({
-          type: 'success',
-          text: isAdmin
-            ? `Contrato formalizado (${contractId}) com ${activeClauses.length} cláusulas legais.`
-            : 'Proposta contratual enviada para a Mesa Contratante do Paulo. Você já pode visualizá-la em Meus Contratos.',
-        });
-        onContractSaved();
-      } else {
-        // Fallback for non-admin when catalog item has not yet been published to Firestore /projects:
-        // Submit a complete contract dossier to /inquiries so Paulo can formalize it in 1 click.
-        const inquiryId = sanitizeId(`ctr-req-${Date.now()}`);
-        const inquiryRef = doc(db, 'inquiries', inquiryId);
-        const clauseTitles = activeClauses.map((c) => c.numberLabel).join(', ');
-        try {
-          await setDoc(inquiryRef, {
-            id: inquiryId,
-            submittedByUid: currentUser.uid,
-            fullName: cleanClientName,
-            email: truncateText(
-              currentUser.email ?? 'cliente@sega.com.br',
-              160
-            ),
-            phone: '(47) 99999-0000',
-            documentNumber: cleanClientDoc,
-            leadType: 'cliente',
-            categoryInterest: currentProject.category,
-            city: 'Balneário Camboriú / SC',
-            projectId: currentProject.id,
-            message: truncateText(
-              `SOLICITAÇÃO MESA CONTRATANTE — Obra: ${currentProject.title} | Valor: ${formatBRL(
-                totalValue
-              )} | Prazo: ${executionDays} dias | Cláusulas: ${clauseTitles} | Pagamento: ${cleanPayment}`,
-              1500
-            ),
-            status: 'novo',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(
-            error,
-            OperationType.CREATE,
-            `inquiries/${inquiryId}`
-          );
-        }
-
-        setFeedback({
-          type: 'success',
-          text: 'Dossiê de Fechamento de Obra enviado à Mesa Contratante do Paulo com todas as cláusulas selecionadas.',
-        });
-        onContractSaved();
-      }
+      setFeedback({
+        type: 'success',
+        text: isAdmin
+          ? `Contrato formalizado (${saved.id}) com ${activeClauses.length} cláusulas legais e salvo no Painel Paulo.`
+          : `Proposta contratual (${saved.id}) enviada diretamente para o Painel do Administrador Paulo.`,
+      });
+      onContractSaved();
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text:
+          error instanceof Error
+            ? error.message
+            : 'Erro ao registrar contrato na Mesa Contratante.',
+      });
     } finally {
       setSaving(false);
     }
@@ -371,19 +273,18 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
                 htmlFor="ctr-client-dir"
                 className="block text-xs font-medium text-[#4A5350] mb-1.5"
               >
-                Vincular Cliente Cadastrado (Opcional)
+                Vincular Pessoa Cadastrada (Opcional)
               </label>
               <select
                 id="ctr-client-dir"
-                value={selectedClientUid}
-                onChange={(e) => handleSelectClientFromDirectory(e.target.value)}
+                value={selectedLeadId}
+                onChange={(e) => handleSelectLeadFromDirectory(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D4CFC4] rounded-md focus:outline-none focus:border-[#3E4D48]"
               >
-                <option value="">Selecionar cliente da base...</option>
+                <option value="">Selecionar cliente/investidor...</option>
                 {clientDirectory.map((row) => (
-                  <option key={row.profile.uid} value={row.profile.uid}>
-                    {row.profile.displayName} ({row.profile.city}/
-                    {row.profile.uf})
+                  <option key={row.id} value={row.id}>
+                    {row.fullName} ({row.city}/{row.uf})
                   </option>
                 ))}
               </select>
@@ -421,6 +322,43 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
                 value={clientDocument}
                 onChange={(e) => setClientDocument(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-[#D4CFC4] rounded-md focus:outline-none focus:border-[#3E4D48]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="ctr-client-phone"
+                className="block text-xs font-medium text-[#4A5350] mb-1.5"
+              >
+                Telefone / WhatsApp
+              </label>
+              <input
+                id="ctr-client-phone"
+                type="tel"
+                maxLength={30}
+                value={clientPhone}
+                onChange={(e) => setClientPhone(e.target.value)}
+                placeholder="(47) 99999-0000"
+                className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-[#D4CFC4] rounded-md focus:outline-none focus:border-[#3E4D48]"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="ctr-client-email"
+                className="block text-xs font-medium text-[#4A5350] mb-1.5"
+              >
+                E-mail para Contato
+              </label>
+              <input
+                id="ctr-client-email"
+                type="email"
+                maxLength={160}
+                value={clientEmail}
+                onChange={(e) => setClientEmail(e.target.value)}
+                placeholder="contato@cliente.com.br"
+                className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D4CFC4] rounded-md focus:outline-none focus:border-[#3E4D48]"
               />
             </div>
           </div>
@@ -571,11 +509,9 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
             <FileCheck2 className="w-4 h-4" />
             {saving
               ? 'Registrando Contrato...'
-              : !currentUser
-                ? 'Entrar com Google para Formalizar Contrato'
-                : isAdmin
-                  ? 'Registrar e Fechar Obra no Sistema'
-                  : 'Enviar Minuta para Mesa Contratante'}
+              : isAdmin
+                ? 'Registrar e Fechar Obra no Sistema'
+                : 'Enviar Minuta para Painel do Paulo'}
           </button>
         </div>
 
@@ -598,7 +534,6 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
             </div>
           </div>
 
-          {/* Parties & Financial Summary */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#FAF9F6] border border-[#E2DFD7] rounded-md p-4 text-xs">
             <div>
               <p className="text-[#6B7571] mb-1">CONTRATADA</p>
@@ -644,7 +579,6 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
             {paymentTerms}
           </div>
 
-          {/* Clauses */}
           <div className="space-y-4">
             {activeClauses.map((clause, index) => (
               <div key={clause.id} className="space-y-1">
@@ -674,7 +608,6 @@ export const ContractingDesk: React.FC<ContractingDeskProps> = ({
             )}
           </div>
 
-          {/* Signature Lines */}
           <div className="pt-8 mt-6 border-t border-[#E2DFD7] grid grid-cols-1 sm:grid-cols-2 gap-8 text-xs text-center">
             <div className="pt-6 border-t border-[#181E1C]/40">
               <p className="font-semibold text-[#181E1C]">

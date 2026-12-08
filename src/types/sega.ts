@@ -16,7 +16,7 @@ export type ContractStatus =
   | 'obra_fechada'
   | 'encerrado';
 
-export type InquiryStatus = 'novo' | 'em_analise' | 'contratado';
+export type InquiryStatus = 'novo' | 'em_analise' | 'contatado' | 'contratado';
 
 export interface ProjectItem {
   id: string;
@@ -77,6 +77,8 @@ export interface ContractRecord {
   clientUid: string;
   clientName: string;
   clientDocument: string;
+  clientPhone?: string;
+  clientEmail?: string;
   totalValue: number;
   paymentTerms: string;
   executionDays: number;
@@ -106,7 +108,31 @@ export interface InquiryRecord {
   updatedAt?: unknown;
 }
 
+export interface RegistrationRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  documentNumber: string;
+  accountType: AccountType;
+  city: string;
+  uf: string;
+  categoryInterest: ProjectCategory;
+  projectId?: string;
+  companyName?: string;
+  capitalRange?: string;
+  projectGoal: string;
+  status: InquiryStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ClientDirectoryRow {
   profile: UserProfile;
   privateInfo: UserPrivateInfo | null;
+}
+
+export interface AdminStatusResponse {
+  mode: 'env' | 'claimed' | 'unclaimed';
+  authenticated: boolean;
 }

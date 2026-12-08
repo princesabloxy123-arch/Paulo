@@ -1,5 +1,4 @@
 import React from 'react';
-import { User } from 'firebase/auth';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import { SEGA_CONTACT } from '../data/segaCatalog';
 
@@ -13,15 +12,13 @@ export type ActiveWorkspace =
 interface TopBarProps {
   activeWorkspace: ActiveWorkspace;
   onNavigate: (target: ActiveWorkspace) => void;
-  currentUser: User | null;
-  isAdmin: boolean;
+  isAdminAuthenticated: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeWorkspace,
   onNavigate,
-  currentUser,
-  isAdmin,
+  isAdminAuthenticated,
 }) => {
   const navItems: { id: ActiveWorkspace; label: string }[] = [
     { id: 'showcase', label: 'Empreendimentos' },
@@ -83,15 +80,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => onNavigate(isAdmin ? 'admin' : 'portal')}
+            onClick={() => onNavigate(isAdminAuthenticated ? 'admin' : 'portal')}
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#F8F7F4] text-[#181E1C] text-xs sm:text-sm font-semibold rounded-md border-[3px] border-[#6E7573] hover:bg-[#E7E3DA] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span>
-              {currentUser
-                ? isAdmin
-                  ? 'Painel Paulo'
-                  : 'Minha Conta'
-                : 'Acessar Portal'}
+              {isAdminAuthenticated ? 'Painel Paulo' : 'Fazer Cadastro'}
             </span>
             <ChevronDown className="w-3.5 h-3.5 shrink-0" />
           </button>

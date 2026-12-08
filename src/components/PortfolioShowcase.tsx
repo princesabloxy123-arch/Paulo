@@ -24,7 +24,7 @@ import {
   SEGA_CONTACT,
   STAGE_LABELS,
 } from '../data/segaCatalog';
-import { formatBRL } from '../lib/firebase';
+import { formatBRL } from '../lib/adminApi';
 import { ProjectCategory, ProjectItem } from '../types/sega';
 import { ArchitecturalVisual } from './ArchitecturalVisual';
 
