@@ -1,0 +1,6 @@
+{
+  "name": "SEGA Empreendimentos Imobiliários",
+  "description": "Plataforma executiva da SEGA Empreendimentos Imobiliários em Balneário Camboriú e Santa Catarina: portfólio de casas, prédios e galpões, captação de clientes e investidores, mesa contratante e painel administrativo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

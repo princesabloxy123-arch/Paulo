@@ -1,0 +1,341 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitives & Helpers
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'hismiler35@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'label', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'label', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.label is string && data.label.size() >= 2 && data.label.size() <= 100 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'accountType', 'city', 'uf',
+          'interestCategory', 'onboardingCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'accountType', 'city', 'uf',
+          'interestCategory', 'onboardingCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == expectedUid &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120 &&
+        data.accountType in ['client', 'investor'] &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.uf is string && data.uf.size() == 2 &&
+        data.interestCategory in ['casa', 'predio', 'galpao', 'obra'] &&
+        data.onboardingCompleted is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'documentNumber', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'phone', 'documentNumber',
+          'companyName', 'capitalRange', 'projectGoal', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == expectedUid &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 30 &&
+        data.documentNumber is string && data.documentNumber.size() >= 11 && data.documentNumber.size() <= 20 &&
+        (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 120)) &&
+        (!('capitalRange' in data) || (data.capitalRange is string && data.capitalRange.size() <= 80)) &&
+        (!('projectGoal' in data) || (data.projectGoal is string && data.projectGoal.size() <= 500)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, expectedId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'location', 'status', 'progressPercent',
+          'areaM2', 'estimatedValue', 'durationDays', 'summary', 'specs',
+          'featured', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'category', 'location', 'status', 'progressPercent',
+          'areaM2', 'estimatedValue', 'expectedRoiPercent', 'durationDays',
+          'summary', 'specs', 'imageUrl', 'videoUrl', 'featured',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == expectedId &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+        data.category in ['casa', 'predio', 'galpao', 'obra'] &&
+        data.location is string && data.location.size() >= 3 && data.location.size() <= 120 &&
+        data.status in ['planejamento', 'fundacao', 'montagem', 'acabamento', 'entregue'] &&
+        data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+        data.areaM2 is number && data.areaM2 > 0 && data.areaM2 <= 1000000 &&
+        data.estimatedValue is number && data.estimatedValue >= 0 &&
+        (!('expectedRoiPercent' in data) || (data.expectedRoiPercent is number && data.expectedRoiPercent >= 0 && data.expectedRoiPercent <= 200)) &&
+        data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 3650 &&
+        data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 1200 &&
+        data.specs is string && data.specs.size() >= 3 && data.specs.size() <= 600 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 400)) &&
+        (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 400)) &&
+        data.featured is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClauseList(clauses) {
+      return clauses is list &&
+        clauses.size() >= 1 &&
+        clauses.size() <= 15 &&
+        clauses[0] is string &&
+        clauses[0].size() >= 2 &&
+        clauses[0].size() <= 80;
+    }
+
+    function isValidContract(data, expectedId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'projectTitle', 'category', 'clientUid',
+          'clientName', 'clientDocument', 'totalValue', 'paymentTerms',
+          'executionDays', 'status', 'clauseIds', 'customClausesText',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'projectTitle', 'category', 'clientUid',
+          'clientName', 'clientDocument', 'totalValue', 'paymentTerms',
+          'executionDays', 'status', 'clauseIds', 'customClausesText',
+          'clientAcceptedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == expectedId &&
+        isValidId(data.projectId) &&
+        data.projectTitle is string && data.projectTitle.size() >= 3 && data.projectTitle.size() <= 140 &&
+        data.category in ['casa', 'predio', 'galpao', 'obra'] &&
+        isValidId(data.clientUid) &&
+        data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 140 &&
+        data.clientDocument is string && data.clientDocument.size() >= 11 && data.clientDocument.size() <= 24 &&
+        data.totalValue is number && data.totalValue > 0 &&
+        data.paymentTerms is string && data.paymentTerms.size() >= 5 && data.paymentTerms.size() <= 400 &&
+        data.executionDays is number && data.executionDays >= 1 && data.executionDays <= 3650 &&
+        data.status in ['rascunho', 'aguardando_cliente', 'assinado_cliente', 'obra_fechada', 'encerrado'] &&
+        isValidClauseList(data.clauseIds) &&
+        data.customClausesText is string && data.customClausesText.size() <= 6000 &&
+        (!('clientAcceptedAt' in data) || data.clientAcceptedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInquiry(data, expectedId) {
+      return data.keys().hasAll([
+          'id', 'submittedByUid', 'fullName', 'email', 'phone',
+          'documentNumber', 'leadType', 'categoryInterest', 'city',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'submittedByUid', 'fullName', 'email', 'phone',
+          'documentNumber', 'leadType', 'categoryInterest', 'capitalTicket',
+          'city', 'projectId', 'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == expectedId &&
+        isValidId(data.submittedByUid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 140 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 30 &&
+        data.documentNumber is string && data.documentNumber.size() >= 11 && data.documentNumber.size() <= 24 &&
+        data.leadType in ['cliente', 'investidor'] &&
+        data.categoryInterest in ['casa', 'predio', 'galpao', 'obra'] &&
+        (!('capitalTicket' in data) || (data.capitalTicket is string && data.capitalTicket.size() <= 80)) &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 100 &&
+        (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128)) &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 1500 &&
+        data.status in ['novo', 'em_analise', 'contratado'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminId) && isValidAdminUser(incoming()) && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'accountType', 'city', 'uf',
+              'interestCategory', 'onboardingCompleted', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || isOwner(userId);
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'info' &&
+          isOwner(userId) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'info' &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(projectId);
+    }
+
+    match /contracts/{contractId} {
+      allow get: if isValidId(contractId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().clientUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.clientUid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(contractId) &&
+        isValidContract(incoming(), contractId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/projects/$(incoming().projectId)) &&
+        (
+          isAdmin() ||
+          (
+            incoming().clientUid == request.auth.uid &&
+            incoming().status in ['rascunho', 'aguardando_cliente']
+          )
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(contractId) &&
+        isValidContract(incoming(), contractId) &&
+        incoming().id == existing().id &&
+        incoming().projectId == existing().projectId &&
+        incoming().clientUid == existing().clientUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'encerrado' &&
+            existing().clientUid == request.auth.uid &&
+            existing().status == 'aguardando_cliente' &&
+            incoming().status == 'assinado_cliente' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'clientAcceptedAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(contractId);
+    }
+
+    match /inquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().submittedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.submittedByUid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(inquiryId) &&
+        isValidInquiry(incoming(), inquiryId) &&
+        incoming().submittedByUid == request.auth.uid &&
+        incoming().status == 'novo' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(inquiryId) &&
+        isValidInquiry(incoming(), inquiryId) &&
+        incoming().id == existing().id &&
+        incoming().submittedByUid == existing().submittedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(inquiryId);
+    }
+
+    // Connection check doc read-only
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+  }
+}

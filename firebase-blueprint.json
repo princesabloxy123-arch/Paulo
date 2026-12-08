@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator identity marker for Paulo Sega and executives.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "label", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Publicly scoped non-PII user role and registration summary.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "accountType": { "type": "string", "enum": ["client", "investor"] },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "uf": { "type": "string", "minLength": 2, "maxLength": 2 },
+        "interestCategory": { "type": "string", "enum": ["casa", "predio", "galpao", "obra"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "accountType", "city", "uf", "interestCategory", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record for registered clients and investors.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "documentNumber": { "type": "string", "minLength": 11, "maxLength": 20 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "capitalRange": { "type": "string", "maxLength": 80 },
+        "projectGoal": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "phone", "documentNumber", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "SEGA Empreendimentos portfolio item (Casa, Predio, Galpao, Obra) without PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["casa", "predio", "galpao", "obra"] },
+        "location": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["planejamento", "fundacao", "montagem", "acabamento", "entregue"] },
+        "progressPercent": { "type": "number" },
+        "areaM2": { "type": "number" },
+        "estimatedValue": { "type": "number" },
+        "expectedRoiPercent": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "specs": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "imageUrl": { "type": "string", "maxLength": 400 },
+        "videoUrl": { "type": "string", "maxLength": 400 },
+        "featured": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "location", "status", "progressPercent", "areaM2", "estimatedValue", "durationDays", "summary", "specs", "featured", "createdAt", "updatedAt"]
+    },
+    "Contract": {
+      "title": "Contract",
+      "description": "Executive construction and investment contract with Brazilian legal clauses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectTitle": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["casa", "predio", "galpao", "obra"] },
+        "clientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "clientDocument": { "type": "string", "minLength": 11, "maxLength": 24 },
+        "totalValue": { "type": "number" },
+        "paymentTerms": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "executionDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["rascunho", "aguardando_cliente", "assinado_cliente", "obra_fechada", "encerrado"] },
+        "clauseIds": { "type": "array" },
+        "customClausesText": { "type": "string", "maxLength": 6000 },
+        "clientAcceptedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "projectTitle", "category", "clientUid", "clientName", "clientDocument", "totalValue", "paymentTerms", "executionDays", "status", "clauseIds", "customClausesText", "createdAt", "updatedAt"]
+    },
+    "Inquiry": {
+      "title": "Inquiry",
+      "description": "Client and investor intake submission for obra tracking and commercial follow-up.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "documentNumber": { "type": "string", "minLength": 11, "maxLength": 24 },
+        "leadType": { "type": "string", "enum": ["cliente", "investidor"] },
+        "categoryInterest": { "type": "string", "enum": ["casa", "predio", "galpao", "obra"] },
+        "capitalTicket": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["novo", "em_analise", "contratado"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "submittedByUid", "fullName", "email", "phone", "documentNumber", "leadType", "categoryInterest", "city", "message", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin registry for Paulo Sega."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Publicly scoped non-PII user role and preference profile."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strict owner/admin isolated PII collection."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Public portfolio and ongoing works showcase without PII."
+    },
+    "/contracts/{contractId}": {
+      "schema": { "$ref": "#/entities/Contract" },
+      "description": "Executive contracts and legal clauses scoped to assigned client and admin."
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/Inquiry" },
+      "description": "Client and investor intake records scoped to creator and admin."
+    }
+  }
+}

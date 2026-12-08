@@ -1,0 +1,228 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sega-arch-backdrop {
+  background-color: #1c2421;
+  background-image:
+    radial-gradient(ellipse at 18% 20%, rgba(74, 98, 89, 0.42), transparent 55%),
+    radial-gradient(ellipse at 85% 75%, rgba(140, 109, 70, 0.16), transparent 50%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+}
+
+@keyframes segaLightSweep {
+  0% {
+    background-position: 180% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+.sega-light-sweep {
+  background-image: linear-gradient(
+    110deg,
+    #d8dedb 0%,
+    #d8dedb 38%,
+    #ffffff 48%,
+    #f3d9a8 52%,
+    #ffffff 56%,
+    #d8dedb 66%,
+    #d8dedb 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: segaLightSweep 3.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sega-light-sweep {
+    animation: none;
+    background-image: none;
+    color: #ffffff;
+  }
+}
+
+.sega-scroll {
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: #787e7c #141a18;
+}
+
+.sega-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sega-scroll::-webkit-scrollbar-track {
+  background: #141a18;
+}
+
+.sega-scroll::-webkit-scrollbar-thumb {
+  background-color: #787e7c;
+  border-radius: 3px;
+}
+
+@keyframes segaMarqueeLeft {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes segaMarqueeRight {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+@keyframes segaSlowSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.sega-marquee-flags {
+  display: flex;
+  width: max-content;
+  animation: segaMarqueeLeft 38s linear infinite;
+}
+
+.sega-marquee-photos {
+  display: flex;
+  width: max-content;
+  animation: segaMarqueeRight 46s linear infinite;
+}
+
+.sega-marquee-flags:hover,
+.sega-marquee-photos:hover {
+  animation-play-state: paused;
+}
+
+.sega-flag-spin {
+  animation: segaSlowSpin 14s linear infinite;
+}
+
+@keyframes segaZoomInBg {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.14);
+  }
+}
+
+@keyframes segaMovingTransparentLight {
+  0% {
+    transform: translateX(-110%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(130%) skewX(-18deg);
+  }
+}
+
+.sega-zoom-in-bg {
+  animation: segaZoomInBg 16s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.sega-moving-glow {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(243, 217, 168, 0.08) 30%,
+    rgba(255, 255, 255, 0.24) 50%,
+    rgba(243, 217, 168, 0.08) 70%,
+    transparent 100%
+  );
+  animation: segaMovingTransparentLight 5.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes segaNotifyGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(229, 200, 150, 0.45), 0 0 18px 2px rgba(229, 200, 150, 0.28), 0 18px 40px -12px rgba(0, 0, 0, 0.75);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(243, 217, 168, 0.9), 0 0 28px 6px rgba(243, 217, 168, 0.55), 0 18px 40px -12px rgba(0, 0, 0, 0.75);
+  }
+}
+
+.sega-notify-glow {
+  animation: segaNotifyGlow 2.4s ease-in-out infinite;
+}
+
+@keyframes segaFloatGentle {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.sega-float-motion {
+  animation: segaFloatGentle 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sega-marquee-flags,
+  .sega-marquee-photos,
+  .sega-flag-spin,
+  .sega-zoom-in-bg,
+  .sega-moving-glow,
+  .sega-notify-glow,
+  .sega-float-motion {
+    animation: none;
+  }
+}
+
+@media print {
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .print-contract {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+}
